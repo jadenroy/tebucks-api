@@ -51,8 +51,8 @@ CREATE TABLE transfer (
 	sender_id int NOT NULL,
 	receiver_id int NOT NULL,
 	amount decimal NOT NULL,
-	transfer_type VARCHAR(50),
-	transfer_status VARCHAR(50),
+	transfer_type VARCHAR(50) NOT NULL,
+	transfer_status VARCHAR(50) NOT NULL,
 	CONSTRAINT PK_transfer PRIMARY KEY (transfer_id),
 	CONSTRAINT FK_sender FOREIGN KEY (sender_id) 
 		REFERENCES tebucks_user(user_id),

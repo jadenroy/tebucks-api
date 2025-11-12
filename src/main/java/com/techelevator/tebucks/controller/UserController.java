@@ -20,7 +20,7 @@ public class UserController {
 
     @GetMapping
     public List<User> listAllUsers() {
-        return userDao.findAll();
+        return userDao.getUsers();
     }
 }
 
