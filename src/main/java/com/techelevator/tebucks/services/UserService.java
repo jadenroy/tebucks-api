@@ -1,28 +1,38 @@
 package com.techelevator.tebucks.services;
 
-import com.techelevator.tebucks.model.Transfer;
+import com.techelevator.tebucks.dao.UserDao;
+import com.techelevator.tebucks.model.RegisterUserDto;
 import com.techelevator.tebucks.model.User;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientResponseException;
+import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
+@Service
 public class UserService {
-    public static String API_BASE_URL = "https://tebucks.netlify.app/api/users";
-    private RestClient restClient = RestClient.create(API_BASE_URL);
-//    private final Logger log = LoggerFactory.getLogger(TransferService.class);
 
+    private final UserDao userDao;
+
+    public UserService(UserDao userDao) {
+        this.userDao = userDao;
+    }
+
+    // Get all users
     public List<User> getAllUsers() {
-        List<User> users = new ArrayList<>();
-        try {
-            User[] userArray = restClient.get().uri("").retrieve().body(User[].class);
-            users = Arrays.asList(userArray);
-        }
-        catch (RestClientResponseException e) {
-            //
-        }
-        return users;
+        return userDao.getUsers();
+    }
+
+    // Get user by id
+    public User getUserById(int id) {
+        return userDao.getUserById(id);
+    }
+
+    // Create new user
+    public User createUser(RegisterUserDto dto) {
+        return userDao.createUser(dto);
+    }
+
+    // Get user by username
+    public User getUserByUsername(String username) {
+        return userDao.getUserByUsername(username);
     }
 }

@@ -1,14 +1,15 @@
 package com.techelevator.tebucks.dao;
 
 import com.techelevator.tebucks.exception.DaoException;
-import com.techelevator.tebucks.model.*;
+import com.techelevator.tebucks.model.NewTransferDto;
+import com.techelevator.tebucks.model.Transfer;
+import com.techelevator.tebucks.model.TransferStatusUpdateDto;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.rowset.SqlRowSet;
 import org.springframework.stereotype.Component;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -16,123 +17,70 @@ import java.util.List;
 public class JdbcTransferDao implements TransferDao {
 
     private final JdbcTemplate jdbcTemplate;
-    private final AccountDao accountDao;
 
-    public JdbcTransferDao(JdbcTemplate jdbcTemplate, AccountDao accountDao) {
+    public JdbcTransferDao(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
-        this.accountDao = accountDao;
     }
 
     @Override
-    public Transfer createTransfer(NewTransferDto newTransfer, String username) {
-        validateTransfer(newTransfer);
-
-        String initialStatus = newTransfer.getTransferType().equalsIgnoreCase("Send")
-                ? "Approved" : "Pending";
-
-        int newId;
-        String sql = "INSERT INTO transfer (sender_id, receiver_id, amount, transfer_type, transfer_status) " +
-                     "VALUES (?, ?, ?, ?, ?) RETURNING transfer_id";
-        try {
-            newId = jdbcTemplate.queryForObject(sql, int.class,
-                    newTransfer.getUserFrom(),
-                    newTransfer.getUserTo(),
-                    newTransfer.getAmount(),
-                    newTransfer.getTransferType(),
-                    initialStatus);
-        } catch (CannotGetJdbcConnectionException e) {
-            throw new DaoException("Unable to connect to database", e);
-        } catch (DataIntegrityViolationException e) {
-            throw new DaoException("Data integrity violation", e);
-        }
-
-        if (initialStatus.equals("Approved")) {
-            processSendTransfer(newTransfer);
-        }
-
-        return findById(newId);
-    }
-
-    private void processSendTransfer(NewTransferDto transfer) {
-        Account sender = accountDao.getAccountById(transfer.getUserFrom());
-        Account receiver = accountDao.getAccountById(transfer.getUserTo());
-        BigDecimal amount = transfer.getAmount();
-
-        if (sender.getBalance().compareTo(amount) < 0) {
-            throw new DaoException("Insufficient funds for transfer.");
-        }
-
-        accountDao.updateBalance(sender.getUserId(), sender.getBalance().subtract(amount));
-        accountDao.updateBalance(receiver.getUserId(), receiver.getBalance().add(amount));
-    }
-
-    private void validateTransfer(NewTransferDto transfer) {
-        if (transfer.getUserFrom() == transfer.getUserTo()) {
-            throw new DaoException("Cannot transfer to yourself.");
-        }
-        if (transfer.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
-            throw new DaoException("Transfer amount must be greater than zero.");
-        }
-    }
-
-    @Override
-    public Transfer findById(int transferId) {
-        Transfer transfer = null;
+    public Transfer findById(int id) {
         String sql = "SELECT transfer_id, sender_id, receiver_id, amount, transfer_type, transfer_status " +
-                     "FROM transfer WHERE transfer_id = ?";
+                "FROM transfer WHERE transfer_id = ?";
         try {
-            SqlRowSet results = jdbcTemplate.queryForRowSet(sql, transferId);
-            if (results.next()) {
-                transfer = mapRowToTransfer(results);
-            }
+            SqlRowSet rs = jdbcTemplate.queryForRowSet(sql, id);
+            if (rs.next()) return mapRowToTransfer(rs);
         } catch (CannotGetJdbcConnectionException e) {
             throw new DaoException("Unable to connect to database", e);
         }
-        return transfer;
-    }
-
-    @Override
-    public Transfer updateStatus(int transferId, TransferStatusUpdateDto statusUpdate, String username) {
-        Transfer transfer = findById(transferId);
-        if (transfer == null) {
-            throw new DaoException("Transfer not found.");
-        }
-
-        String sql = "UPDATE transfer SET transfer_status = ? WHERE transfer_id = ?";
-        try {
-            jdbcTemplate.update(sql, statusUpdate.getTransferStatus(), transferId);
-
-            if (statusUpdate.getTransferStatus().equalsIgnoreCase("Approved")) {
-                NewTransferDto dto = new NewTransferDto();
-                dto.setUserFrom(transfer.getUserFrom());
-                dto.setUserTo(transfer.getUserTo());
-                dto.setAmount(transfer.getAmount());
-                processSendTransfer(dto);
-            }
-
-            return findById(transferId);
-        } catch (CannotGetJdbcConnectionException e) {
-            throw new DaoException("Unable to connect to database", e);
-        }
+        return null;
     }
 
     @Override
     public List<Transfer> getTransfersByUsername(String username) {
         List<Transfer> transfers = new ArrayList<>();
         String sql = "SELECT t.transfer_id, t.sender_id, t.receiver_id, t.amount, t.transfer_type, t.transfer_status " +
-                     "FROM transfer t " +
-                     "JOIN tebucks_user su ON t.sender_id = su.user_id " +
-                     "JOIN tebucks_user ru ON t.receiver_id = ru.user_id " +
-                     "WHERE su.username = ? OR ru.username = ?";
+                "FROM transfer t " +
+                "JOIN tebucks_user su ON t.sender_id = su.user_id " +
+                "JOIN tebucks_user ru ON t.receiver_id = ru.user_id " +
+                "WHERE su.username = ? OR ru.username = ?";
         try {
-            SqlRowSet results = jdbcTemplate.queryForRowSet(sql, username, username);
-            while (results.next()) {
-                transfers.add(mapRowToTransfer(results));
-            }
+            SqlRowSet rs = jdbcTemplate.queryForRowSet(sql, username, username);
+            while (rs.next()) transfers.add(mapRowToTransfer(rs));
         } catch (CannotGetJdbcConnectionException e) {
             throw new DaoException("Unable to connect to database", e);
         }
         return transfers;
+    }
+
+    @Override
+    public Transfer createTransfer(NewTransferDto dto, String username) {
+        String sql = "INSERT INTO transfer (sender_id, receiver_id, amount, transfer_type, transfer_status) " +
+                "VALUES (?, ?, ?, ?, ?) RETURNING transfer_id";
+        String initialStatus = dto.getTransferType().equalsIgnoreCase("Send") ? "Approved" : "Pending";
+        try {
+            Integer transferId = jdbcTemplate.queryForObject(sql, Integer.class,
+                    dto.getUserFrom(), dto.getUserTo(), dto.getAmount(), dto.getTransferType(), initialStatus);
+            if (transferId != null) return findById(transferId);
+        } catch (DataIntegrityViolationException e) {
+            throw new DaoException("Data integrity violation", e);
+        } catch (CannotGetJdbcConnectionException e) {
+            throw new DaoException("Unable to connect to database", e);
+        }
+        return null;
+    }
+
+    @Override
+    public Transfer updateStatus(int transferId, TransferStatusUpdateDto statusUpdate, String username) {
+        String sql = "UPDATE transfer SET transfer_status = ? WHERE transfer_id = ? RETURNING transfer_id";
+        try {
+            Integer updatedId = jdbcTemplate.queryForObject(sql, Integer.class, statusUpdate.getTransferStatus(), transferId);
+            if (updatedId != null) return findById(updatedId);
+        } catch (DataIntegrityViolationException e) {
+            throw new DaoException("Data integrity violation", e);
+        } catch (CannotGetJdbcConnectionException e) {
+            throw new DaoException("Unable to connect to database", e);
+        }
+        return null;
     }
 
     private Transfer mapRowToTransfer(SqlRowSet rs) {
