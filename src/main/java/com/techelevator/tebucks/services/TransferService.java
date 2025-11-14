@@ -3,8 +3,11 @@ package com.techelevator.tebucks.services;
 import com.techelevator.tebucks.dao.AccountDao;
 import com.techelevator.tebucks.dao.TransferDao;
 import com.techelevator.tebucks.dao.UserDao;
+import com.techelevator.tebucks.exception.DaoException;
 import com.techelevator.tebucks.model.*;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -15,6 +18,9 @@ public class TransferService {
     private final TransferDao transferDao;
     private final UserDao userDao;
     private final AccountDao accountDao;
+
+    private final String API_REST_URL = "https://tears.azurewebsites.net";
+    private final RestClient restClient = RestClient.create(API_REST_URL);
 
     public TransferService(TransferDao transferDao, UserDao userDao, AccountDao accountDao) {
         this.transferDao = transferDao;
@@ -40,8 +46,11 @@ public class TransferService {
         Account senderAccount = accountDao.getAccountByUsername(sender.getUsername());
         Account receiverAccount = accountDao.getAccountByUsername(receiver.getUsername());
 
+        Transfer returnedTransfer = null;
+
         if (dto.getAmount().compareTo(BigDecimal.ZERO)  <= 0) {
             // Must be positive
+            throw new DaoException("Transfer amount must be positive.");
         }
 
         if (dto.getUserFrom() == dto.getUserTo()) {
@@ -53,9 +62,10 @@ public class TransferService {
 
         if (type.equalsIgnoreCase("Send") && senderAccount.getBalance().compareTo(dto.getAmount()) < 0) {
             // Insufficient funds
+            throw new DaoException("Insufficient funds.");
         }
 
-        Transfer returnedTransfer = transferDao.createTransfer(dto, username);
+        returnedTransfer = transferDao.createTransfer(dto, username);
 
         if (status.equals("Approved")) {
             senderAccount.setBalance(senderAccount.getBalance().subtract(dto.getAmount()));
@@ -63,7 +73,7 @@ public class TransferService {
         }
 
         if (dto.getAmount().compareTo(new BigDecimal("1000.0")) >= 0) {
-            // Log
+            logTearsLargeTransfer(sender.getUsername(), receiver.getUsername(), dto.getAmount());
         }
 
         return returnedTransfer;
@@ -71,12 +81,14 @@ public class TransferService {
 
     public Transfer updateTransferStatus(int transferId, TransferStatusUpdateDto statusUpdate, String username) {
         Transfer transfer = transferDao.findById(transferId);
-        Account senderAccount = accountDao.getAccountByUsername(userDao.getUserById(transfer.getUserFrom()).getUsername());
-        Account receiverAccount = accountDao.getAccountByUsername(userDao.getUserById(transfer.getUserTo()).getUsername());
+        User sender = userDao.getUserById(transfer.getUserFrom());
+        User receiver = userDao.getUserById(transfer.getUserTo());
+        Account senderAccount = accountDao.getAccountByUsername(sender.getUsername());
+        Account receiverAccount = accountDao.getAccountByUsername(receiver.getUsername());
 
         // Only Pending requests can be updated
         if (!transfer.getTransferStatus().equalsIgnoreCase("Pending")) {
-            // throw new TransferException("Only pending transfers can be updated");
+             throw new DaoException("Only pending transfers can be updated");
             // Only pending transfers can be updated
         }
 
@@ -87,11 +99,43 @@ public class TransferService {
             if (senderAccount.getBalance().compareTo(transfer.getAmount()) < 0) {
                 // Log overdraft
                 // throw insufficient funds
+                logTearsOverdraftAttempt(sender.getUsername(), receiver.getUsername(), transfer.getAmount());
+                throw new DaoException("Insufficient funds.");
             }
             senderAccount.setBalance(senderAccount.getBalance().subtract(transfer.getAmount()));
             receiverAccount.setBalance(receiverAccount.getBalance().add(transfer.getAmount()));
         }
 
         return transferDao.updateStatus(transferId, statusUpdate, username);
+    }
+
+    private void logTearsLargeTransfer(String fromUsername, String toUsername, BigDecimal amount) {
+        LogDto logDto = new LogDto();
+        logDto.setDescription("Large transfer");
+        logDto.setUsernameFrom(fromUsername);
+        logDto.setUsernameTo(toUsername);
+        logDto.setAmount(amount);
+
+        restClient.post()
+                .uri("/log")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(logDto)
+                .retrieve()
+                .toBodilessEntity();
+    }
+
+    private void logTearsOverdraftAttempt(String fromUsername, String toUsername, BigDecimal amount) {
+        LogDto logDto = new LogDto();
+        logDto.setDescription("Overdraft attempt");
+        logDto.setUsernameFrom(fromUsername);
+        logDto.setUsernameTo(toUsername);
+        logDto.setAmount(amount);
+
+        restClient.post()
+                .uri("/log")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(logDto)
+                .retrieve()
+                .toBodilessEntity();
     }
 }
